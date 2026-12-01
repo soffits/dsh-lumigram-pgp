@@ -1,0 +1,61 @@
+{
+  "name": "@soffits/dsh-lumigram-pgp",
+  "version": "0.1.0",
+  "description": "Encrypted private chats with Lumigram users for the DeepSeek Harness Telegram bot, on Lumigram's own OpenPGP library.",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "src/*.js",
+    "cordis.patch.yml",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=22",
+    "dsh": ">=0.2.1-rc.2 <0.3.0"
+  },
+  "scripts": {
+    "test": "NODE_ENV=test node --test --test-concurrency=1",
+    "check": "for f in index.js src/*.js test/*.js; do node --check \"$f\" || exit 1; done"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/schemastery": "^3.18.5"
+  },
+  "devDependencies": {
+    "@deepseek-ai/schemastery": "^3.18.5",
+    "@soffits/dsh-telegram-bot": "^0.18.0"
+  },
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh",
+    "telegram",
+    "lumigram",
+    "openpgp",
+    "encryption"
+  ],
+  "author": "Sakina",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/soffits/dsh-lumigram-pgp.git"
+  },
+  "homepage": "https://github.com/soffits/dsh-lumigram-pgp#readme",
+  "bugs": {
+    "url": "https://github.com/soffits/dsh-lumigram-pgp/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}

@@ -1,0 +1,5 @@
+# Changelog
+
+## 0.1.0
+
+- Encrypted private chats with Lumigram users for dsh-telegram-bot 0.18 or later, moved out of dsh-telegram-bot 0.17 into a plugin of its own: the person's key message is answered with the bot's, their encrypted texts and files are opened before the session sees them (marked, with whether the signature is theirs), and while they write encrypted everything the bot sends there leaves as Lumigram's OpenPGP messages and media, or not at all. `/pgp` shows the state and the safety code and marks a key verified. Settings: `program`, `keyFile`, `passphraseFile`; state in `$DSH_HOME/lumigram-pgp/state.json`.
