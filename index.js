@@ -1,9 +1,3 @@
-/**
- * @soffits/dsh-lumigram-pgp: encrypted private chats with Lumigram users for dsh-telegram-bot.
- *
- * The plugin is one extension of the Telegram bot (`telegramTopics.extend`, dsh-telegram-bot 0.18 or later); the
- * cryptography runs in the separate `lumigram-pgp` program built from lumigram-cli/. See README.md.
- */
 import z from '@deepseek-ai/schemastery'
 import { createLumigramStore, createPgpCli, defaultStatePath } from './src/lumigram.js'
 import { createLumigramExtension } from './src/extension.js'

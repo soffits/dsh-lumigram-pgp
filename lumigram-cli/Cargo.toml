@@ -6,7 +6,6 @@ license = "GPL-2.0-or-later"
 description = "Lumigram's OpenPGP core as a command, for bots that talk to Lumigram's encrypted chats"
 publish = false
 
-# Lumigram's own crate at the commit in LUMIGRAM_COMMIT, fetched into core/ by build.sh.
 [dependencies]
 lumigram_pgp = { path = "core/Lumigram/LumigramPGP/rust" }
 serde_json = "1"

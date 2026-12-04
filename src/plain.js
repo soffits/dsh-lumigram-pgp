@@ -1,8 +1,3 @@
-/**
- * The text a Telegram message shows, from what a bot sends: Lumigram drops formatting in encrypted chats, so the
- * bot's MarkdownV2 or HTML is turned back into the plain text it stands for before it is encrypted.
- */
-
 const HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" }
 
 function unescapeHtml(text) {
@@ -15,7 +10,6 @@ function unescapeHtml(text) {
   })
 }
 
-/** Telegram HTML as the plain text it shows, links written out. */
 export function htmlToPlain(html) {
   const linked = html.replace(/<a\s+href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/giu, (_, href, inner) => {
     const url = unescapeHtml(href)
@@ -25,7 +19,6 @@ export function htmlToPlain(html) {
   return unescapeHtml(linked.replace(/<[^>]*>/gu, ''))
 }
 
-/** Telegram MarkdownV2 as the plain text it shows: markers dropped, escapes removed, links written out. */
 export function markdownV2ToPlain(text) {
   let out = ''
   let i = 0
@@ -45,7 +38,6 @@ export function markdownV2ToPlain(text) {
       }
       let body = text.slice(i + 3, close)
       const newline = body.indexOf('\n')
-      // The first line names the language when the code starts on the next one.
       if (newline >= 0 && /^[\w+#.-]*$/u.test(body.slice(0, newline))) body = body.slice(newline + 1)
       out += unescapeCode(body).replace(/\n$/u, '')
       i = close + 3
@@ -80,10 +72,6 @@ export function markdownV2ToPlain(text) {
   return out
 }
 
-/**
- * @param text - message text as sent.
- * @param parseMode - `MarkdownV2`, `HTML`, or undefined for plain text.
- */
 export function telegramToPlain(text, parseMode) {
   const value = String(text ?? '')
   if (parseMode === 'HTML') return htmlToPlain(value)

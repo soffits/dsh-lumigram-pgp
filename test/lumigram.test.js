@@ -1,4 +1,3 @@
-// The bot's test harness first: it points DSH_HOME at a temporary directory.
 import { start, wait } from '@soffits/dsh-telegram-bot/testing'
 import assert from 'node:assert/strict'
 import { existsSync } from 'node:fs'
@@ -32,7 +31,6 @@ const english = (en) => en
 test('chat names use Telegram\'s packed peer ids, smaller first', () => {
   assert.equal(packedPeerId(42), '42')
   assert.equal(packedPeerId(0xffffffff), String(0xffffffff))
-  // Ids past 32 bits keep their low half and move the rest up three bits (Postbox PeerId.toInt64).
   assert.equal(packedPeerId(7_123_456_789), String((1n << 35n) + (7_123_456_789n - (1n << 32n))))
   assert.equal(chatNotation(1, 42), 'users:1:42')
   assert.equal(chatNotation(42, 1), 'users:1:42')
@@ -111,14 +109,12 @@ test('outgoing files are described the way Lumigram describes media', () => {
   assert.deepEqual(mediaDetails('sendDocument', { name: 'report.pdf', data: Buffer.alloc(4) }), { kind: 'file', mimeType: 'application/pdf' })
 })
 
-// The rest plays a Lumigram user against the bot, with Lumigram's own OpenPGP core on both sides.
 const PROGRAM = process.env.LUMIGRAM_PGP ?? fileURLToPath(new URL('../lumigram-cli/target/release/lumigram-pgp', import.meta.url))
 const skip = existsSync(PROGRAM) ? false : 'lumigram-pgp is not built (lumigram-cli/build.sh)'
 const USER = 42
 const BOT = 1
 const CHAT = chatNotation(BOT, USER)
 
-/** The file part of a multipart upload the fake Bot API kept. */
 function uploaded(call) {
   const raw = call.body.raw
   const head = raw.indexOf('filename="encrypted.pgp"')
@@ -128,7 +124,6 @@ function uploaded(call) {
   return Buffer.from(raw.slice(begin, raw.lastIndexOf('\r\n--')), 'latin1')
 }
 
-/** Lumigram's notation names, from its core. */
 const notationNames = () => createPgpCli({ program: PROGRAM }).request('notations')
 
 async function keys() {
@@ -141,14 +136,12 @@ async function keys() {
   return { dir, bot: await make('Bot'), user: await make('Ana') }
 }
 
-/** The bot against fake Telegram and Host, with this plugin added to it. */
 async function startWith(bot) {
   const run = await start({ allowedUsers: [String(USER)], allowedChats: [] })
   await apply(run.host.ctx, { program: PROGRAM, keyFile: bot.file, passphraseFile: '' })
   return run
 }
 
-/** A message from the user in their private chat with the bot. */
 function fromUser(run, message) {
   run.telegram.push({ chat: { id: USER, type: 'private', first_name: 'Ana' }, from: { id: USER, first_name: 'Ana' }, message_thread_id: 1, ...message })
 }
@@ -163,7 +156,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
   const run = await startWith(bot)
   const named = await notationNames()
   try {
-    // 1. The lock: the user's key message, exactly as Lumigram writes it.
     const shared = await user.cli.request('shareKey', {}, { own: true })
     fromUser(run, { text: keyMessageText(user.fingerprint, shared.publicKey, english) })
     await wait(1500)
@@ -179,7 +171,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     assert.equal(run.host.created.length, 0, 'a key message starts no session')
     const sinceOn = run.telegram.calls.length
 
-    // 2. An encrypted message reaches the agent as text, marked.
     const sealed = await user.cli.request('encrypt', { text: 'hello in secret', recipients: [botKey.publicKey], chat: CHAT }, { own: true })
     fromUser(run, { text: sealed.message })
     await wait(1500)
@@ -191,7 +182,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     assert.equal(topic.body.name, '🔒 Session', 'a topic the bot names in an encrypted chat gets a plain name')
     const thread = 7001
 
-    // 3. What the bot sends there leaves encrypted, signed for this chat and to this user.
     const plainTexts = () => run.telegram.calls.slice(sinceOn).filter((call) => (call.method === 'sendMessage' || call.method === 'editMessageText') && call.body.chat_id === USER && !isArmoredMessage(call.body.text) && !isMarkedKeyMessage(call.body.text) && !String(call.body.text).startsWith('-----BEGIN PGP SIGNED MESSAGE-----'))
     await wait(300)
     assert.deepEqual(plainTexts().map((call) => call.body.text), [], 'nothing went out in plain text')
@@ -209,7 +199,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     const elsewhere = await decryptAs(user, status.body.text, chatNotation(BOT, 99), [botKey.publicKey])
     assert.equal(elsewhere.signature.status, 'readdressed', 'the signature names this chat')
 
-    // The safety code matches the one Lumigram computes, and "verified" tells the app with a signed note.
     const inThread = () => run.telegram.calls.filter((call) => call.method === 'sendMessage' && call.body.message_thread_id === thread)
     const ask = async (text, replies = 1) => {
       const before = inThread().length
@@ -221,12 +210,10 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     const coded = await ask('/pgp code')
     assert.ok((await decryptAs(user, coded[0].body.text, CHAT, [botKey.publicKey])).text.includes(code))
     const verified = await ask('/pgp verified', 2)
-    // Only fingerprints, signed: sent as it is, since Lumigram reads the note only from a message.
     const checked = await user.cli.request('verifyClearsigned', { text: verified[0].body.text, senders: [botKey.publicKey] })
     assert.equal(checked.text, `✅ Lumigram: key verified\n${user.fingerprint}\n${bot.fingerprint}`)
     assert.equal(checked.signature.status, 'verified')
 
-    // A file the agent sends is Lumigram's encrypted media.
     const chart = join(dir, 'chart.png')
     const header = Buffer.alloc(24)
     header.write('\x89PNG', 0, 'latin1')
@@ -242,7 +229,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     assert.equal(described[named.fileName], 'chart.png')
     assert.deepEqual(await readFile(join(dir, 'chart.out')), header)
 
-    // 4. A long answer is one encrypted file Lumigram shows as text, never split.
     const long = `${'A long answer. '.repeat(300)}The end.`
     const session = { id: agent.id }
     agent.emit('session/event', session, { type: 'turn/start', data: { turn: 7 } })
@@ -265,7 +251,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     assert.deepEqual(plainTexts().map((call) => call.body.text), [], 'still nothing in plain text')
     assert.equal(run.telegram.calls.slice(sinceOn).filter((call) => call.method === 'editMessageText').length, 0, 'no live drafts: nothing is edited in')
 
-    // 5. An encrypted picture arrives as the picture.
     const png = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000', 'hex')
     const picture = join(dir, 'picture.png')
     await writeFile(picture, png)
@@ -291,7 +276,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     assert.equal(image.attachment.mediaType, 'image/png')
     assert.match(last.content.filter((block) => block.type === 'text').map((block) => block.text).join('\n'), /^\[🔒 encrypted \(post-quantum\), signature verified, photo\]\nlook/u)
 
-    // 6. Emoji verification can't work with a bot: it is cancelled, so the app stops waiting.
     const transaction = 'ab'.repeat(16)
     const start = `🔐 Lumigram verification\n${JSON.stringify({ t: transaction, type: 'start', v: '1' })}`
     fromUser(run, { message_thread_id: thread, text: (await user.cli.request('encrypt', { text: start, recipients: [botKey.publicKey], chat: CHAT }, { own: true })).message })
@@ -300,7 +284,6 @@ test('a Lumigram user turns encryption on, talks encrypted, and turns it off', {
     const cancel = await decryptAs(user, replies[0].body.text, CHAT, [botKey.publicKey])
     assert.deepEqual(parseSasMessage(cancel.text), { type: 'cancel', transaction })
 
-    // 7. A plain message means the lock is off: replies are plain again.
     fromUser(run, { message_thread_id: thread, text: 'plain now' })
     await wait(800)
     agent.emit('session/event', session, { type: 'turn/start', data: { turn: 9 } })

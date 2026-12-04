@@ -1,13 +1,3 @@
-//! `lumigram-pgp`: Lumigram's OpenPGP core (`Lumigram/LumigramPGP/rust`) as a command, so a bot can take part in
-//! Lumigram's encrypted chats with exactly the app's keys, messages, notations and limits.
-//!
-//! One JSON request on stdin, one JSON response on stdout: the requests and the `{"ok":…}` / `{"error":…}` answers
-//! of the app's C ABI (`lumigram_pgp_call`), with one difference. A secret key is never part of a request or an
-//! answer: the request names files (`secretKeyFile`, and `passphraseFile` for a protected key), and this program
-//! reads them, unlocks the key and adds the post-quantum subkey the way Lumigram does on import (derived from the
-//! key, so the fingerprint stays). Operations that would hand back secret material are refused. Two operations are
-//! this program's own: `generate` writes a new key to a file, and `notations` names the notations Lumigram writes.
-
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 
@@ -16,7 +6,6 @@ use zeroize::Zeroize;
 
 const LUMIGRAM_COMMIT: &str = include_str!("../LUMIGRAM_COMMIT");
 
-/// Operations passed through to the core. Everything that returns a secret key is left out.
 const PASSED: &[&str] = &[
     "inspectPublic",
     "ownKeyStatus",
@@ -32,17 +21,14 @@ const PASSED: &[&str] = &[
     "mergePublic",
 ];
 
-/// Fields that carry secret keys in the core's requests; here they come only from files.
 const SECRET_FIELDS: &[&str] = &["secretKey", "secretKeys", "certifiers"];
 
-/// Larger key or passphrase files are refused (the core allows keys up to 256 KiB).
 const MAX_SECRET_FILE: u64 = 256 * 1024;
 
 fn failure(code: &str, detail: impl Into<String>) -> Value {
     json!({ "error": { "code": code, "detail": detail.into() } })
 }
 
-/// The core's error in `answer`, or `detail` when it gave none.
 fn error_of(answer: &Value, detail: &str) -> Value {
     answer.get("error").map_or_else(|| failure("internal", detail), |e| json!({ "error": e }))
 }
@@ -63,7 +49,6 @@ fn read_secret_file(path: &str, what: &str) -> Result<String, Value> {
     fs::read_to_string(path).map_err(|e| failure("badRequest", format!("{what}: {e}")))
 }
 
-/// The unlocked secret key in `request["secretKeyFile"]`, with Lumigram's post-quantum subkey.
 fn own_secret(request: &mut Map<String, Value>) -> Result<Option<String>, Value> {
     let Some(path) = request.remove("secretKeyFile") else {
         return Ok(None);
@@ -73,7 +58,6 @@ fn own_secret(request: &mut Map<String, Value>) -> Result<Option<String>, Value>
         None | Some(Value::Null) => String::new(),
         Some(Value::String(p)) => {
             let mut text = read_secret_file(&p, "passphraseFile")?;
-            // Like gpg --passphrase-file: the first line.
             let line = text.lines().next().unwrap_or("").to_owned();
             text.zeroize();
             line
@@ -103,7 +87,6 @@ fn own_secret(request: &mut Map<String, Value>) -> Result<Option<String>, Value>
     secret.map(Some)
 }
 
-/// Overwrites every string in `value` before it is dropped.
 fn wipe(value: &mut Value) {
     match value {
         Value::String(s) => s.zeroize(),
@@ -113,8 +96,6 @@ fn wipe(value: &mut Value) {
     }
 }
 
-/// `generate`: a new key, written to `secretKeyOutFile` (created, never replaced, readable only by its owner); the
-/// answer is its public part.
 fn generate(request: &Map<String, Value>) -> Value {
     let (Some(user_id), Some(out)) =
         (request.get("userId").and_then(Value::as_str), request.get("secretKeyOutFile").and_then(Value::as_str))
@@ -139,8 +120,6 @@ fn generate(request: &Map<String, Value>) -> Value {
     }
 }
 
-/// The names of the signature notations Lumigram writes (the chat a message was written in; a file's kind, name and
-/// caption), all in the domain of the core's chat notation.
 fn notations() -> Value {
     let chat = lumigram_pgp::ops::CHAT_NOTATION;
     let domain = chat.split_once('@').map_or("", |(_, domain)| domain);

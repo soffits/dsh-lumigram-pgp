@@ -15,6 +15,7 @@ A DeepSeek Harness host plugin that is one extension of dsh-telegram-bot (`teleg
 - Nothing leaves an encrypted chat in plain: a Bot API method the outbound transform doesn't know is refused, and `CONTENT_FREE_METHODS` lists only calls that carry no words.
 - Wire formats follow Lumigram's code at the pinned commit; names Lumigram defines come from its crate (`notations`), not copies here.
 - The bot side stays generic: anything Lumigram-specific belongs here, not in dsh-telegram-bot.
+- No comments in code. Names and structure explain it; keep one only when the code cannot be understood without it, or a file header must carry it (licence, tool directive, shebang). Never add a comment that restates a line, narrates a change or describes the setup.
 
 ## Checks
 

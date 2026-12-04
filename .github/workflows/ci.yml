@@ -29,7 +29,6 @@ jobs:
             ~/.cargo/git
             lumigram-cli/target
           key: lumigram-cli-${{ hashFiles('lumigram-cli/Cargo.lock', 'lumigram-cli/LUMIGRAM_COMMIT', 'lumigram-cli/rust-toolchain.toml', 'lumigram-cli/src/**') }}
-      # The end-to-end tests play a Lumigram user with the program built here.
       - run: lumigram-cli/build.sh
       - run: npm ci
       - run: npm run check

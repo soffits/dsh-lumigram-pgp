@@ -1,22 +1,14 @@
-/**
- * The Telegram bot extension (dsh-telegram-bot's `telegramTopics.extend`) that makes a private chat with a
- * Lumigram user encrypted: their key message is answered with ours, what they send encrypted is opened before the
- * session sees it, and while they write encrypted everything the bot sends there leaves encrypted or not at all.
- */
 import { extname } from 'node:path'
 import { MEDIA_FILE_NAME, MEDIA_MIME_TYPE, createLumigram, groupedFingerprint, imageSize, mediaDetails, sasCancelText } from './lumigram.js'
 import { telegramToPlain } from './plain.js'
 
-/** Bot API methods that carry nothing a person wrote or the agent said. */
 const CONTENT_FREE_METHODS = new Set([
   'sendChatAction', 'deleteMessage', 'deleteMessages', 'setMessageReaction', 'answerCallbackQuery',
   'pinChatMessage', 'unpinChatMessage', 'unpinAllChatMessages', 'getChat', 'getFile',
   'deleteForumTopic', 'closeForumTopic', 'reopenForumTopic',
-  // A topic's name is the one the person typed; topics the bot creates get a plain name below.
   'editForumTopic',
 ])
 
-/** The fields that say where a message goes, and those kept on an encrypted replacement. */
 const TARGET_FIELDS = ['chat_id', 'message_thread_id', 'direct_messages_topic_id']
 const KEPT_FIELDS = [...TARGET_FIELDS, 'disable_notification', 'reply_parameters', 'reply_markup']
 
@@ -28,11 +20,6 @@ function translator(language) {
   return (en, ru) => (language === 'ru' ? ru : en)
 }
 
-/**
- * Button labels can't be encrypted: they become numbers, and the labels go into the encrypted text as a numbered
- * list. A leading ✅ stays on the button, so a selection still shows.
- * @returns `{ markup, lines }`.
- */
 export function numberButtons(markup) {
   const rows = markup?.inline_keyboard
   if (!Array.isArray(rows)) return { markup, lines: [] }
@@ -46,31 +33,23 @@ export function numberButtons(markup) {
   return { markup: { ...markup, inline_keyboard: inline }, lines }
 }
 
-/**
- * @param options - `cli` (createPgpCli), `store` (createLumigramStore, loaded), `onError(error)`.
- * @returns the extension object for `telegramTopics.extend`.
- */
 export function createLumigramExtension({ cli, store, onError = () => {} }) {
   let botId
   const lumigram = createLumigram({ cli, store, botId: () => botId })
 
-  /** One encrypted.pgp document in place of a request. */
   function sealedDocument(payload, data) {
     return {
       method: 'sendDocument',
-      // An encrypted file stays the encrypted.pgp document Lumigram looks for.
       payload: { ...pick(payload, KEPT_FIELDS), disable_content_type_detection: true },
       file: { field: 'document', name: MEDIA_FILE_NAME, data, contentType: MEDIA_MIME_TYPE },
     }
   }
 
-  /** Our key message, sent before the first message encrypted with a key of ours the chat has not had yet. */
   async function sendPendingKey(payload, context) {
     const text = await lumigram.pendingKeyMessage(context.chatId, translator(context.language))
     if (text !== undefined) await context.send({ method: 'sendMessage', payload: { ...pick(payload, TARGET_FIELDS), text, link_preview_options: { is_disabled: true } } })
   }
 
-  /** Their key message: ours goes back (their key message is their invitation, our answer the consent). */
   async function answerKeyMessage(seen, context) {
     const tr = translator(context.language)
     const fingerprint = groupedFingerprint(seen.entry.key?.fingerprint ?? '')
@@ -89,7 +68,6 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
     }
   }
 
-  /** `/pgp`: the chat's state; `code` the safety code; `verified` marks their key verified; `key` our key again; `forget`. */
   async function pgpCommand(args, context) {
     const tr = translator(context.language)
     const chatId = context.chatId
@@ -131,8 +109,6 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
         e.verified = true
         delete e.replaced
       })
-      // The note holds only the two public fingerprints, signed. Encrypted it would not fit one message once
-      // post-quantum, and Lumigram reads such a note only from a message, so it goes as it is.
       await sendAsIs(await lumigram.verifiedNoteFromUs(chatId))
       await context.reply(tr('Marked your key verified. If it changes, I will say so.', 'Твой ключ отмечен как проверенный. Если он изменится, я скажу.'))
       return
@@ -146,14 +122,12 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
     ].join('\n'))
   }
 
-  /** A text request as Lumigram sends text: one OpenPGP message, or one encrypted file when it doesn't fit. */
   async function sealTextRequest({ method, payload }, context) {
     const { markup, lines } = numberButtons(payload.reply_markup)
     const plain = telegramToPlain(payload.text, payload.parse_mode).trimEnd()
     const sealed = await lumigram.sealText(context.chatId, lines.length > 0 ? `${plain}\n\n${lines.join('\n')}` : plain)
     const kept = { ...payload, ...(markup === undefined ? {} : { reply_markup: markup }) }
     if (sealed.armored === undefined) {
-      // Lumigram never splits a text: one that doesn't fit one message is one encrypted file.
       if (method === 'editMessageText') throw new Error('Bad Request: MESSAGE_TOO_LONG (an encrypted edit must fit one message)')
       await sendPendingKey(payload, context)
       return sealedDocument(kept, sealed.file)
@@ -163,7 +137,6 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
     return { method, payload: { ...rest, text: sealed.armored, link_preview_options: { is_disabled: true } } }
   }
 
-  /** A sticker as Lumigram sends one: the sticker's file, encrypted; Telegram stickers are 512 px on their long side. */
   async function sealSticker(payload, context) {
     const info = await context.send({ method: 'getFile', payload: { file_id: payload.sticker } })
     const data = await context.download(payload.sticker)
@@ -181,10 +154,6 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
   return {
     name: 'lumigram-pgp',
 
-    /**
-     * A private-chat message before the bot handles it: a key message is answered with ours, an encrypted text or
-     * file becomes the message it holds, and a plain message means the person's lock is off.
-     */
     async inbound(message, context) {
       if (message.chat?.type !== 'private' || context.type === 'edited_message') return undefined
       botId = context.botId
@@ -203,7 +172,6 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
           await answerKeyMessage(seen, context)
           return null
         case 'sas':
-          // Emoji are compared over a channel the other side can't touch; a bot only has this chat.
           if (seen.kind === 'start') {
             await context.reply(sasCancelText(seen.transaction))
             await context.reply(tr('Emoji verification needs a person on the other phone. Compare the safety code instead: /pgp code', 'Проверка по эмодзи требует человека на втором телефоне. Сверь код безопасности: /pgp code'))
@@ -218,17 +186,11 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
             : `🔒 ${tr('I could not open that encrypted message', 'Не получилось открыть это зашифрованное сообщение')} (${seen.reason}).`)
           return null
         default:
-          // Plain bot commands come from the command menu, which an encrypted chat may still send plain.
           if (seen.keepMode !== true && !/^\/\w/u.test(message.text ?? '')) await lumigram.notePlain(message.chat.id)
           return undefined
       }
     },
 
-    /**
-     * Every Bot API call into a chat whose replies are encrypted, the way Lumigram sends: text as one OpenPGP
-     * message or one encrypted file, files and stickers as encrypted media, formatting dropped. Anything else that
-     * carries content is refused rather than sent plain.
-     */
     async outbound(request, context) {
       if (context.botId !== undefined) botId = context.botId
       if (!lumigram.encrypts(context.chatId)) return undefined
@@ -252,7 +214,6 @@ export function createLumigramExtension({ cli, store, onError = () => {} }) {
       throw new Error(`${method} was not sent: this chat is encrypted`)
     },
 
-    /** An encrypted chat gets the finished answer only: each live edit would be a new ciphertext. */
     liveDrafts(chatId) {
       return !lumigram.encrypts(chatId)
     },

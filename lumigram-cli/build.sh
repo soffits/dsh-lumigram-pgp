@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Builds lumigram-pgp from Lumigram's OpenPGP crate at the commit in LUMIGRAM_COMMIT.
-# Needs git and rustup (the toolchain in rust-toolchain.toml is installed on first use).
-# Usage: ./build.sh [install-dir]   (the binary is target/release/lumigram-pgp; with a directory it is copied there)
 set -euo pipefail
 cd "$(dirname "$0")"
 here=$(pwd)
 commit=$(tr -d '[:space:]' < LUMIGRAM_COMMIT)
 repo=${LUMIGRAM_REPO:-https://github.com/Lumysia/Lumigram.git}
 
-# Only the crate's directory, at exactly that commit: no history, no Telegram sources, no submodules.
 if [ "$(git -C core rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
   rm -rf core
   git init -q core
@@ -19,7 +15,6 @@ if [ "$(git -C core rev-parse HEAD 2>/dev/null || true)" != "$commit" ]; then
 fi
 test "$(git -C core rev-parse HEAD)" = "$commit"
 
-# The same inputs give the same binary: pinned commit, lock file and toolchain, and no local paths in it.
 export CARGO_INCREMENTAL=0
 export RUSTFLAGS="--remap-path-prefix=$here=/lumigram-cli --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
 cargo build --release --locked

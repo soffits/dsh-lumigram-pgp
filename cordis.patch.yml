@@ -1,5 +1,3 @@
-# Bundle layer for @soffits/dsh-lumigram-pgp: one host row, no tools. It needs the
-# dsh-telegram-bot row (0.18 or later); its settings are the plugin's Config (README.md).
 - insert:
     - id: lumigram-pgp
       name: '@soffits/dsh-lumigram-pgp'

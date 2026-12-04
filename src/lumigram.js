@@ -1,19 +1,9 @@
-/**
- * Lumigram's encrypted chats (OpenPGP over ordinary Telegram messages) from the bot's side.
- *
- * Everything cryptographic runs in `lumigram-pgp`, a command built from Lumigram's own Rust crate
- * (lumigram-cli/), so keys, messages, notations and limits are exactly the app's. This file holds the wire
- * formats Lumigram's Swift code adds around that crate (key messages, chat names, media details, verification
- * notes) and the per-chat state: whose key, whether replies are encrypted. Nothing here knows the bot; the
- * extension in src/extension.js connects it.
- */
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, extname, join } from 'node:path'
 
-/** Where the per-chat state lives: `$DSH_HOME/lumigram-pgp/state.json`. */
 export function defaultStatePath() {
   return join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'lumigram-pgp', 'state.json')
 }
@@ -25,26 +15,20 @@ const KEY_FOOTER = '-----END PGP PUBLIC KEY BLOCK-----'
 const SIGNED_HEADER = '-----BEGIN PGP SIGNED MESSAGE-----'
 const SIGNATURE_FOOTER = '-----END PGP SIGNATURE-----'
 
-/** The file name Lumigram gives encrypted media and long texts. */
 export const MEDIA_FILE_NAME = 'encrypted.pgp'
 export const MEDIA_MIME_TYPE = 'application/pgp-encrypted'
-/** Emoji verification messages (LumigramSAS.swift) and the "I verified your key" note (LumigramVerifyNote.swift). */
 export const SAS_MARKER = '🔐 Lumigram verification'
 export const VERIFIED_MARKER = '✅ Lumigram: key verified'
 
-/** Lumigram reads at most this much text from a long-text file as a text bubble. */
 const MAX_TEXT_FILE = 64 * 1024
-/** The Bot API lets bots download files up to 20 MB. */
 const MAX_DOWNLOAD = 20 * 1024 * 1024
 
-/** Exactly one armored block from `header` to `footer`, nothing around it (LumigramArmor.isBlock). */
 function isBlock(text, header, footer) {
   if (typeof text !== 'string' || Buffer.byteLength(text) >= 70_000) return false
   const trimmed = text.trim()
   return trimmed.startsWith(header) && trimmed.endsWith(footer) && trimmed.split(header).length === 2
 }
 
-/** An OpenPGP message and nothing else. */
 export function isArmoredMessage(text) {
   return isBlock(text, MESSAGE_HEADER, MESSAGE_FOOTER)
 }
@@ -53,15 +37,10 @@ export function isClearsigned(text) {
   return isBlock(text, SIGNED_HEADER, SIGNATURE_FOOTER)
 }
 
-/** A message carrying a public key block: a key message, or a key pasted by hand. */
 export function isKeyMessage(text) {
   return typeof text === 'string' && Buffer.byteLength(text) < 70_000 && text.includes(KEY_HEADER) && text.includes(KEY_FOOTER)
 }
 
-/**
- * Lumigram's key message: up to 400 characters starting with 🔑, then one key block and nothing after it. Only
- * this form brings a chat partner's key; a key pasted by hand is not taken.
- */
 export function isMarkedKeyMessage(text) {
   if (typeof text !== 'string') return false
   const trimmed = text.trim()
@@ -70,7 +49,6 @@ export function isMarkedKeyMessage(text) {
   return [...trimmed.slice(0, start)].length <= 400 && isBlock(trimmed.slice(start), KEY_HEADER, KEY_FOOTER)
 }
 
-/** The one public key block in `text`, or undefined when there is none or more than one. */
 export function keyBlock(text) {
   const start = text.indexOf(KEY_HEADER)
   if (start < 0) return undefined
@@ -80,50 +58,31 @@ export function keyBlock(text) {
   return text.slice(start, end + KEY_FOOTER.length)
 }
 
-/** Whether a Telegram document is an OpenPGP file (LumigramArmor.isFile). */
 export function isPgpDocument(document) {
   if (document === null || typeof document !== 'object') return false
   const ext = extname(String(document.file_name ?? '')).toLowerCase()
   return ['.pgp', '.gpg', '.asc'].includes(ext) || document.mime_type === MEDIA_MIME_TYPE
 }
 
-/**
- * Telegram's packed 64-bit peer id for a user (Postbox `PeerId.toInt64()`, namespace 0): the id's low 32 bits stay,
- * its high bits move up three places. Lumigram names chats by these values.
- * @param id - Telegram user id.
- * @returns the packed id, as a decimal string.
- */
 export function packedPeerId(id) {
   const value = BigInt(id)
   return String(((value >> 32n) << 35n) | (value & 0xffffffffn))
 }
 
-/**
- * The chat a signature names (Lumigram's chat notation): both people of a one-to-one chat, the same on both
- * sides (LumigramEncryptionRules.chatName). For a bot's private chat, the bot and the user.
- */
 export function chatNotation(botId, userId) {
   const [a, b] = [BigInt(packedPeerId(botId)), BigInt(packedPeerId(userId))]
   return a <= b ? `users:${a}:${b}` : `users:${b}:${a}`
 }
 
-/** A fingerprint in groups of four, as Lumigram shows it. */
 export function groupedFingerprint(fingerprint) {
   return String(fingerprint).match(/.{1,4}/gu)?.join(' ') ?? ''
 }
 
-/**
- * The key message Lumigram sends (LumigramEncryptionEngine.keyMessage): a 🔑 intro, the fingerprint, the key.
- * @param fingerprint - hex fingerprint.
- * @param publicKey - armored public key as `shareKey` makes it.
- * @param tr - the bot's translator (English, Russian).
- */
 export function keyMessageText(fingerprint, publicKey, tr) {
   const intro = tr('🔑 My OpenPGP key for encrypted messages. Any OpenPGP app can use it.', '🔑 Мой ключ OpenPGP для зашифрованных сообщений. Подойдёт любое приложение OpenPGP.')
   return `${intro}\n${tr('Fingerprint', 'Отпечаток')}: ${groupedFingerprint(fingerprint)}\n\n${publicKey.trim()}`
 }
 
-/** One emoji-verification message: a marker line and one line of JSON with `type` and a 32-hex transaction `t`. */
 export function parseSasMessage(text) {
   const lines = String(text).split('\n')
   if (lines.length !== 2 || lines[0] !== SAS_MARKER || Buffer.byteLength(lines[1]) >= 1024) return undefined
@@ -137,12 +96,10 @@ export function parseSasMessage(text) {
   return { type: object.type, transaction: object.t }
 }
 
-/** The `cancel` that ends an emoji verification (keys sorted, as JSONSerialization's `.sortedKeys` writes them). */
 export function sasCancelText(transaction) {
   return `${SAS_MARKER}\n${JSON.stringify({ t: transaction, type: 'cancel', v: '1' })}`
 }
 
-/** "I verified your key": the verified key, then the key that verified it; no MAC, since no QR code was scanned. */
 export function verifiedNoteText(shown, scanner) {
   return [VERIFIED_MARKER, shown, scanner].join('\n')
 }
@@ -153,7 +110,6 @@ export function parseVerifiedNote(text) {
   return { shown: lines[1], scanner: lines[2], proven: lines.length === 4 }
 }
 
-/** Width and height of a PNG, JPEG, GIF or WebP picture, when its header says. */
 export function imageSize(data) {
   if (data.length >= 24 && data.toString('latin1', 1, 4) === 'PNG') return { width: data.readUInt32BE(16), height: data.readUInt32BE(20) }
   if (data.length >= 10 && data.toString('latin1', 0, 4) === 'GIF8') return { width: data.readUInt16LE(6), height: data.readUInt16LE(8) }
@@ -181,7 +137,6 @@ export function imageSize(data) {
   return undefined
 }
 
-/** An Ogg Opus recording's length in seconds, from its last page's granule position (48 kHz). */
 export function oggDuration(data) {
   const last = data.lastIndexOf(Buffer.from('OggS'))
   if (last < 0 || last + 14 > data.length) return undefined
@@ -199,13 +154,6 @@ const MIME_BY_EXTENSION = {
   '.tgs': 'application/x-tgsticker',
 }
 
-/**
- * What an outgoing file is, as Lumigram's `media@` notation describes it (LumigramMediaDetails), from the Bot API
- * method the plain upload would use. Videos go as files: Lumigram draws a video bubble from its size, which only a
- * container parser could read here, and a file opens just the same.
- * @param method - `sendPhoto`, `sendVoice`, `sendAudio`, `sendAnimation`, `sendVideo` or `sendDocument`.
- * @param file - `{ name, data }`.
- */
 export function mediaDetails(method, file) {
   const mimeType = MIME_BY_EXTENSION[extname(file.name).toLowerCase()] ?? 'application/octet-stream'
   const size = () => imageSize(file.data) ?? {}
@@ -221,7 +169,6 @@ export function mediaDetails(method, file) {
   }
 }
 
-/** Thrown for an `{"error":…}` answer of lumigram-pgp. */
 export class PgpError extends Error {
   constructor(code, detail) {
     super(`${code}${detail ? `: ${detail}` : ''}`)
@@ -229,12 +176,6 @@ export class PgpError extends Error {
   }
 }
 
-/**
- * Runs lumigram-pgp, one request per process. Requests that use our key name the key files; the key itself never
- * passes through this process.
- * @param options - `program`; `secretKeyFile`, `passphraseFile` (may be empty); `timeoutMs`.
- * @returns `request(op, fields, { own })`, resolving to the `ok` value.
- */
 export function createPgpCli({ program, secretKeyFile, passphraseFile, timeoutMs = 60_000 }) {
   return {
     request(op, fields = {}, { own = false } = {}) {
@@ -271,12 +212,6 @@ export function createPgpCli({ program, secretKeyFile, passphraseFile, timeoutMs
   }
 }
 
-/**
- * The bot's memory of each private chat: the person's key (trusted on first use), the keys it replaced, whether it
- * was verified, which of our keys went there, and whether the person writes encrypted now. A JSON file the plugin
- * alone writes.
- * @param options - `path`; `onError` for failed writes.
- */
 export function createLumigramStore({ path = defaultStatePath(), onError = () => {} } = {}) {
   let data
   let writing = Promise.resolve()
@@ -290,7 +225,6 @@ export function createLumigramStore({ path = defaultStatePath(), onError = () =>
       }
       data ??= { version: 1, chats: {} }
     },
-    /** The entry of a chat; never undefined after `load`. */
     get(chatId) {
       return data?.chats[String(chatId)] ?? {}
     },
@@ -316,22 +250,12 @@ export function createLumigramStore({ path = defaultStatePath(), onError = () =>
   }
 }
 
-/** Whether `incoming` (a key message) comes after the stored copy `key` (LumigramEncryptionRules.receiveKey). */
 function isNewer(incoming, key) {
   if (!Number.isSafeInteger(key?.messageId)) return true
   if (incoming.messageId > key.messageId) return true
   return typeof incoming.date === 'number' && typeof key.date === 'number' && incoming.date > key.date
 }
 
-/**
- * A key message from the chat partner, Signal's way: the first key is trusted, a new one takes over at once and is
- * reported, unless their current key vouched for it (Lumigram's rotation certification), which takes over quietly.
- * @param entry - the chat's entry, changed in place.
- * @param incoming - `{ fingerprint, publicKey, messageId, date }`.
- * @param options - `vouched`: their current key certified this one; `merged`: the stored copy merged with this
- *   one when the fingerprint is the same.
- * @returns `new`, `same`, `vouched`, `switched` or `earlier`.
- */
 export function receiveKey(entry, incoming, { vouched = false, merged } = {}) {
   const current = entry.key
   if (current === undefined) {
@@ -357,15 +281,10 @@ export function receiveKey(entry, incoming, { vouched = false, merged } = {}) {
   return 'switched'
 }
 
-/**
- * The bot's side of Lumigram's encrypted chats.
- * @param options - `cli` (createPgpCli), `store` (createLumigramStore), `botId()`; `tempDir` for file work.
- */
 export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
   let own
   let names
 
-  /** Our key as shared: fingerprint, post-quantum or not, the armored public key. Read once. */
   async function ownKey() {
     if (own !== undefined) return own
     const status = await cli.request('ownKeyStatus', {}, { own: true })
@@ -380,7 +299,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
     return own
   }
 
-  /** The names of Lumigram's signature notations, as its core defines them (`chat`, `media`, `fileName`, `caption`). */
   async function notationNames() {
     names ??= await cli.request('notations')
     return names
@@ -390,12 +308,10 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
     return chatNotation(botId(), chatId)
   }
 
-  /** Their keys a signature is checked against: the current one and those it replaced. */
   function senderKeys(entry) {
     return [entry.key, ...(entry.retired ?? [])].filter(Boolean).map((key) => key.publicKey)
   }
 
-  /** How a signature reads, for the line the agent sees. */
   function signatureNote(signature, entry) {
     const theirs = (fingerprint) => [entry.key, ...(entry.retired ?? [])].some((key) => key?.fingerprint === fingerprint)
     switch (signature?.status) {
@@ -420,10 +336,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
     }
   }
 
-  /**
-   * Opens one encrypted file from the chat.
-   * @returns `{ data, name, details, caption, result }`.
-   */
   async function openFile(chatId, bytes, senders) {
     return withTemp(async (directory) => {
       const input = join(directory, 'in.pgp')
@@ -445,11 +357,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
     })
   }
 
-  /**
-   * A decrypted file as the Telegram message fields that carry that kind of file, pointing at a stand-in file id
-   * the bot downloads from the extension, so its usual attachment code (pictures, transcribed voice) handles it.
-   * @returns `{ fields, files }`: the message fields, and the bytes by stand-in id.
-   */
   function standIn(opened) {
     const id = `lumigram:${randomUUID()}`
     const mimeType = typeof opened.details.mimeType === 'string' ? opened.details.mimeType : 'application/octet-stream'
@@ -460,7 +367,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
     const base = { file_id: id, file_unique_id: id, file_size: opened.data.length }
     const duration = Number.isFinite(opened.details.duration) ? Math.round(opened.details.duration) : undefined
     switch (opened.details.kind) {
-      // Telegram photos are JPEG; another picture goes as a document that keeps its type.
       case 'photo': if (mimeType === 'image/jpeg') return { photo: [{ ...base, width: opened.details.width ?? 0, height: opened.details.height ?? 0 }] }
         return { document: { ...base, file_name: opened.name, mime_type: mimeType } }
       case 'voice': return { voice: { ...base, mime_type: mimeType, ...(duration === undefined ? {} : { duration }) } }
@@ -470,14 +376,12 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
     }
   }
 
-  /** The kind of media in words, for the agent's marker line. */
   function kindNote(details) {
     if (details.kind === 'sticker') return ` sticker${details.emoji ? ` ${details.emoji}` : ''}`
     return ['photo', 'voice', 'round', 'audio', 'gif', 'video'].includes(details.kind) ? ` ${details.kind === 'round' ? 'round video' : details.kind}` : ' file'
   }
 
   return {
-    /** Whether replies to this chat are encrypted: the person's last message was, and their key can be used. */
     encrypts(chatId) {
       const entry = store.get(chatId)
       return entry.mode === 'encrypted' && entry.key !== undefined && entry.revoked !== true
@@ -485,47 +389,30 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
 
     ownKey,
 
-    /**
-     * The person wrote something plain (not OpenPGP): their lock is off, so replies are plain too.
-     * @returns true when replies were encrypted until now.
-     */
     async notePlain(chatId) {
       if (store.get(chatId).mode !== 'encrypted') return false
       await store.update(chatId, (entry) => { entry.mode = 'plain' })
       return true
     },
 
-    /** Forgets the person's key and everything about this chat. */
     async forget(chatId) {
       await store.update(chatId, (entry) => {
         for (const key of Object.keys(entry)) delete entry[key]
       })
     },
 
-    /** Our key message, and that this version of our key went to the chat. */
     async keyMessage(chatId, tr) {
       const key = await ownKey()
       await store.update(chatId, (entry) => { entry.sentOwnKey = key.version })
       return keyMessageText(key.fingerprint, key.publicKey, tr)
     },
 
-    /** Our key message when the chat has not had this version of our key yet (it gained a post-quantum part). */
     async pendingKeyMessage(chatId, tr) {
       const key = await ownKey()
       if (store.get(chatId).sentOwnKey === key.version) return undefined
       return this.keyMessage(chatId, tr)
     },
 
-    /**
-     * Reads one incoming message of a private chat.
-     * @param message - Bot API message (its chat is private).
-     * @param options - `download(fileId)` for .pgp files.
-     * @returns one of: `{ type: 'key', change, entry, previous }` (a key message, answered with ours);
-     *   `{ type: 'message', message, marker, files }` (decrypted: the message as the rest of the bot should see
-     *   it, the line that says how it arrived, and the bytes of its stand-in file ids);
-     *   `{ type: 'sas', transaction }` (an emoji verification request); `{ type: 'verifiedNote', note, ours }`;
-     *   `{ type: 'failed', reason }`; `{ type: 'plain' }` (nothing encrypted; the person's lock is off).
-     */
     async receive(message, { download }) {
       const chatId = message.chat.id
       const text = typeof message.text === 'string' ? message.text : undefined
@@ -577,7 +464,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       return { type: 'plain' }
     },
 
-    /** The message a reply points at, opened when it is encrypted (often one of ours). */
     async openReply(message, entry) {
       const target = message.reply_to_message
       if (target === undefined || target === null) return {}
@@ -595,14 +481,12 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       return {}
     },
 
-    /** Their key message: the key is stored (or replaces theirs), and the caller answers with ours. */
     async receiveKeyMessage(message, text) {
       const chatId = message.chat.id
       let info
       try {
         info = await cli.request('inspectPublic', { armored: keyBlock(text) })
       } catch (error) {
-        // A revoked copy of their stored key ends its use.
         const stored = store.get(chatId).key
         if (error.code === 'revoked' && stored !== undefined) {
           const merged = await cli.request('mergePublic', { stored: stored.publicKey, incoming: keyBlock(text) }).catch(() => undefined)
@@ -630,7 +514,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       const change = await store.update(chatId, (entry) => {
         const outcome = receiveKey(entry, incoming, { vouched, merged })
         if (outcome !== 'earlier') {
-          // Their key message is their invitation: they turned encryption on.
           entry.mode = 'encrypted'
           delete entry.revoked
           entry.name = [message.from?.first_name, message.from?.last_name].filter(Boolean).join(' ') || entry.name
@@ -640,7 +523,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       return { type: 'key', change, entry: store.get(chatId), previous: current }
     },
 
-    /** A "key verified" note (Lumigram's, after a QR scan), when it is about our key and theirs and signed by them. */
     async verifiedNote(chatId, signed) {
       const entry = store.get(chatId)
       if (entry.key === undefined) return undefined
@@ -657,10 +539,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       return { type: 'verifiedNote', note, valid: valid && note.shown === key.fingerprint && note.scanner === entry.key.fingerprint }
     },
 
-    /**
-     * Encrypts one text to the chat partner and us, signed for this chat: one armored message, or `{ file }` (one
-     * encrypted.pgp Lumigram shows as text) when it doesn't fit one Telegram message.
-     */
     async sealText(chatId, text) {
       const entry = store.get(chatId)
       try {
@@ -672,7 +550,6 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       return { file: await this.sealFile(chatId, { name: 'message.txt', data: Buffer.from(text, 'utf8'), details: { kind: 'text', mimeType: 'text/plain' } }) }
     },
 
-    /** Encrypts one file the way Lumigram encrypts media: the bytes, with name, kind and caption in signed notations. */
     async sealFile(chatId, { name, data, details, caption = '' }) {
       const entry = store.get(chatId)
       const named = await notationNames()
@@ -691,14 +568,12 @@ export function createLumigram({ cli, store, botId, tempDir = tmpdir() }) {
       })
     },
 
-    /** A "key verified" note from us, signed in the clear: the person's app shows that we verified their key. */
     async verifiedNoteFromUs(chatId) {
       const entry = store.get(chatId)
       const key = await ownKey()
       return (await cli.request('clearsign', { text: verifiedNoteText(entry.key.fingerprint, key.fingerprint) }, { own: true })).armored
     },
 
-    /** The 60-digit safety code both sides show for this chat. */
     async safetyCode(chatId) {
       const entry = store.get(chatId)
       if (entry.key === undefined) return undefined
