@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2
+
+- `lumigram-pgp` is built on Lumigram's move to rPGP 0.23.1, which fixes advisories in the `rsa` and `ml-dsa` crates. Run `lumigram-cli/build.sh` again and install the new program. Keys and messages stay compatible.
+
 ## 0.1.1
 
 - Runs on DeepSeek Harness 0.3 as well as 0.2: the supported range now ends below 0.4.0 instead of 0.3.0. Nothing else changed.

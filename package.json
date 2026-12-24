@@ -1,6 +1,6 @@
 {
   "name": "@soffits/dsh-lumigram-pgp",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Encrypted private chats with Lumigram users for the DeepSeek Harness Telegram bot, on Lumigram's own OpenPGP library.",
   "type": "module",
   "main": "./index.js",
