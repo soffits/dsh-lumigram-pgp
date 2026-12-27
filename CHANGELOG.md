@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- Runs on DSH 0.4 as well: `engines.dsh` now ends below 0.5.0 (it ended below 0.4.0, which made DSH 0.4 refuse the plugin). Nothing it uses changed there.
+
 ## 0.1.2
 
 - `lumigram-pgp` is built on Lumigram's move to rPGP 0.23.1, which fixes advisories in the `rsa` and `ml-dsa` crates. Run `lumigram-cli/build.sh` again and install the new program. Keys and messages stay compatible.
